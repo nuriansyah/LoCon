@@ -1,0 +1,21 @@
+apiVersion: locon.lokatra.io/v1
+kind: Release
+metadata:
+  name: auth-release
+  service: lokatra-auth
+  environment: staging
+
+spec:
+  image: ghcr.io/nuriansyah/lokatra-auth
+  tag: latest
+  mutable: true
+
+  compose:
+    file: /opt/lokatra/auth/docker-compose.yml
+    service: auth
+    container: lokatra-auth
+
+  healthcheck:
+    url: http://localhost:8080/swagger/index.html
+    retries: 10
+    intervalSeconds: 3

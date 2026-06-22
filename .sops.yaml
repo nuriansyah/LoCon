@@ -1,0 +1,14 @@
+keys:
+  - &staging_age age1y9xhxsv38lju76vmprhsn4mu2exl55f7vejavsxdjjtsqg5rxgqs0pjftk
+  - &production_age age1production_public_key_here
+
+creation_rules:
+  - path_regex: deployments/v1/staging/.*/secrets\.yaml$
+    age: *staging_age
+    encrypted_regex: '^(data|files)$'
+
+  - path_regex: deployments/v1/production/.*/secrets\.yaml$
+    age: *production_age
+    encrypted_regex: '^(data|files)$'
+
+    

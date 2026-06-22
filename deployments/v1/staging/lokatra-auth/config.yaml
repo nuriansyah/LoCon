@@ -1,0 +1,64 @@
+apiVersion: locon.lokatra.io/v1
+kind: Config
+metadata:
+  name: auth-config
+  service: lokatra-auth
+  environment: staging
+
+data:
+  APP.CORS.ALLOW_CREDENTIALS: "true"
+  APP.CORS.ALLOWED_HEADERS: "Accept,Authorization,Content-Type"
+  APP.CORS.ALLOWED_METHODS: "GET,PUT,POST,PATCH,DELETE,OPTIONS"
+  APP.CORS.ALLOWED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080"
+  APP.CORS.ENABLE: "true"
+  APP.CORS.MAX_AGE_SECONDS: "300"
+
+  APP.NAME: "lokatra/lokatra-auth"
+  APP.REVISION: "__LOCON_RELEASE_TAG__"
+  APP.URL: "http://localhost:8080"
+
+  CACHE.REDIS.PRIMARY.DB: "0"
+  CACHE.REDIS.PRIMARY.HOST: "localhost"
+  CACHE.REDIS.PRIMARY.PORT: "6379"
+
+  DB.PG.READ.HOST: "lokatra-db-lokatra.i.aivencloud.com"
+  DB.PG.READ.PORT: "24830"
+  DB.PG.READ.NAME: "lokatra-auth"
+  DB.PG.READ.USER: "avnadmin"
+  DB.PG.READ.TIMEZONE: "UTC"
+  DB.PG.READ.SSLMODE: "require"
+  DB.PG.READ.MAX_CONNECTION_LIFETIME: "5m"
+  DB.PG.READ.MAX_IDLE_CONNECTION: "10"
+  DB.PG.READ.MAX_OPEN_CONNECTION: "10"
+
+  DB.PG.WRITE.HOST: "lokatra-db-lokatra.i.aivencloud.com"
+  DB.PG.WRITE.PORT: "24830"
+  DB.PG.WRITE.NAME: "lokatra-auth"
+  DB.PG.WRITE.USER: "avnadmin"
+  DB.PG.WRITE.TIMEZONE: "UTC"
+  DB.PG.WRITE.SSLMODE: "require"
+  DB.PG.WRITE.MAX_CONNECTION_LIFETIME: "5m"
+  DB.PG.WRITE.MAX_IDLE_CONNECTION: "10"
+  DB.PG.WRITE.MAX_OPEN_CONNECTION: "10"
+
+  EXTERNAL.GOOGLE_OAUTH.ENABLE: "true"
+  EXTERNAL.GOOGLE_OAUTH.CLIENT_ID: "282533971992-rlpe42hfciod11cd3huqt69dq0980fao.apps.googleusercontent.com"
+  EXTERNAL.GOOGLE_OAUTH.HOSTED_DOMAIN: ""
+  EXTERNAL.GOOGLE_OAUTH.ALLOWED_ISSUERS: "https://accounts.google.com,accounts.google.com"
+
+  JWT.ISSUER: "http://localhost:8080"
+  JWT.AUDIENCE: "lokatra-api"
+  JWT.SIGNING_METHOD: "RS256"
+  JWT.JWKS_URL: "http://localhost:8080/.well-known/jwks.json"
+  JWT.ACCESS_TOKEN_TTL_MINUTES: "360"
+  JWT.REFRESH_TOKEN_TTL_DAYS: "7"
+  JWT.PRIVATE_KEY_PATH: "/run/secrets/lokatra-auth/jwt/private.pem"
+  JWT.PUBLIC_KEY_PATH: "/run/secrets/lokatra-auth/jwt/public.pem"
+  JWT.KEY_ID: "staging-auth-2026-06-22"
+
+  SERVER.ENV: "development"
+  SERVER.LOG_LEVEL: "info"
+  SERVER.PORT: "8080"
+  SERVER.SHUTDOWN.CLEANUP_PERIOD_SECONDS: "15"
+  SERVER.SHUTDOWN.GRACE_PERIOD_SECONDS: "15"
+  SERVER.PROMETHEUS.ENABLE: "true"

@@ -1,0 +1,7 @@
+*.age.key
+.env*
+*.env
+keys/
+*.pem
+.env*
+*.age.key

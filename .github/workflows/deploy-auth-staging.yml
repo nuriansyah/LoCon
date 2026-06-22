@@ -1,0 +1,163 @@
+name: Deploy Auth Staging
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "deployments/v1/staging/lokatra-auth/**"
+      - "tools/locon-secret/**"
+      - ".sops.yaml"
+      - ".github/workflows/deploy-auth-staging.yml"
+
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-auth-staging
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Render and deploy lokatra-auth staging
+    runs-on: ubuntu-latest
+
+    env:
+      SERVICE: lokatra-auth
+      ENVIRONMENT: staging
+      REMOTE_DIR: /opt/lokatra/auth
+      RENDER_DIR: /tmp/locon/lokatra-auth
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: tools/locon-secret/go.sum
+
+      - name: Build locon CLI
+        run: |
+          set -euo pipefail
+          mkdir -p bin
+          cd tools/locon-secret
+          go mod download
+          go build -o ../../bin/locon .
+          ../../bin/locon --help
+
+      - name: Install SOPS
+        run: |
+          set -euo pipefail
+          SOPS_VERSION="3.9.4"
+          curl -fsSL -o sops "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.amd64"
+          chmod +x sops
+          sudo mv sops /usr/local/bin/sops
+          sops --version
+
+      - name: Setup SOPS age key
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/sops/age"
+          cat > "$HOME/.config/sops/age/keys.txt" <<'EOF'
+          ${{ secrets.SOPS_AGE_KEY_STAGING }}
+          EOF
+          chmod 600 "$HOME/.config/sops/age/keys.txt"
+          echo "SOPS_AGE_KEY_FILE=$HOME/.config/sops/age/keys.txt" >> "$GITHUB_ENV"
+
+      - name: Test SOPS decrypt
+        run: |
+          set -euo pipefail
+          sops -d deployments/v1/staging/lokatra-auth/secrets.yaml >/dev/null
+
+      - name: Render env and secret files
+        run: |
+          set -euo pipefail
+          rm -rf "$RENDER_DIR"
+          mkdir -p "$RENDER_DIR"
+
+          ./bin/locon env render \
+            --config deployments/v1/staging/lokatra-auth/config.yaml \
+            --secrets deployments/v1/staging/lokatra-auth/secrets.yaml \
+            --release deployments/v1/staging/lokatra-auth/release.yaml \
+            --output-env "$RENDER_DIR/.env" \
+            --output-secret-dir "$RENDER_DIR/secrets"
+
+          test -f "$RENDER_DIR/.env"
+          test -f "$RENDER_DIR/secrets/jwt/private.pem"
+          test -f "$RENDER_DIR/secrets/jwt/public.pem"
+
+          echo "Rendered image:"
+          grep '^LOCON_IMAGE=' "$RENDER_DIR/.env"
+
+      - name: Pack rendered files
+        run: |
+          set -euo pipefail
+          tar -C "$RENDER_DIR" -czf /tmp/lokatra-auth-rendered.tgz .env secrets
+          ls -lh /tmp/lokatra-auth-rendered.tgz
+
+      - name: Setup SSH
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+
+          cat > "$HOME/.ssh/lokatra_vm_key" <<'EOF'
+          ${{ secrets.VM_SSH_KEY }}
+          EOF
+
+          chmod 600 "$HOME/.ssh/lokatra_vm_key"
+          ssh-keyscan -H "${{ secrets.VM_HOST }}" >> "$HOME/.ssh/known_hosts"
+
+      - name: Upload rendered files to VM
+        run: |
+          set -euo pipefail
+          scp \
+            -i "$HOME/.ssh/lokatra_vm_key" \
+            /tmp/lokatra-auth-rendered.tgz \
+            "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}:/tmp/lokatra-auth-rendered.tgz"
+
+      - name: Deploy on VM
+        run: |
+          set -euo pipefail
+
+          ssh -i "$HOME/.ssh/lokatra_vm_key" "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}" <<'REMOTE'
+          set -euo pipefail
+
+          REMOTE_DIR="/opt/lokatra/auth"
+          WORK_DIR="/tmp/lokatra-auth-rendered"
+
+          rm -rf "$WORK_DIR"
+          mkdir -p "$WORK_DIR"
+
+          tar -xzf /tmp/lokatra-auth-rendered.tgz -C "$WORK_DIR"
+
+          sudo mkdir -p "$REMOTE_DIR/secrets"
+
+          sudo cp "$WORK_DIR/.env" "$REMOTE_DIR/.env"
+          sudo rsync -a --delete "$WORK_DIR/secrets/" "$REMOTE_DIR/secrets/"
+
+          sudo chown -R "$USER:$USER" "$REMOTE_DIR/.env" "$REMOTE_DIR/secrets"
+
+          sudo chmod 600 "$REMOTE_DIR/.env"
+          sudo find "$REMOTE_DIR/secrets" -type d -exec chmod 700 {} \;
+          sudo find "$REMOTE_DIR/secrets" -type f -exec chmod 400 {} \;
+          sudo chmod 444 "$REMOTE_DIR/secrets/jwt/public.pem" || true
+
+          cd "$REMOTE_DIR"
+
+          docker compose config >/dev/null
+          docker compose pull auth
+          docker compose up -d --force-recreate auth
+
+          sleep 8
+
+          docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
+
+          if ! docker ps --format '{{.Names}} {{.Status}}' | grep -q '^lokatra-auth Up'; then
+            echo "lokatra-auth is not running. Last logs:"
+            docker logs lokatra-auth --tail=120 || true
+            exit 1
+          fi
+
+          curl -fsS -I http://localhost:8080/swagger/index.html || true
+          REMOTE
