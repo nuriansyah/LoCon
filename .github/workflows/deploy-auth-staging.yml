@@ -40,39 +40,53 @@ jobs:
       - name: Build locon CLI
         run: |
           set -euo pipefail
+
           mkdir -p bin
+
           cd tools/locon-secret
           go mod download
           go build -o ../../bin/locon .
-          ../../bin/locon --help
+
+          cd ../..
+          ./bin/locon --help
 
       - name: Install SOPS
         run: |
           set -euo pipefail
+
           SOPS_VERSION="3.9.4"
-          curl -fsSL -o sops "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.amd64"
+
+          curl -fsSL \
+            -o sops \
+            "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.amd64"
+
           chmod +x sops
           sudo mv sops /usr/local/bin/sops
+
           sops --version
 
       - name: Setup SOPS age key
         run: |
           set -euo pipefail
+
           mkdir -p "$HOME/.config/sops/age"
-          cat > "$HOME/.config/sops/age/keys.txt" <<'EOF'
-          ${{ secrets.SOPS_AGE_KEY_STAGING }}
-          EOF
+
+          printf '%s\n' '${{ secrets.SOPS_AGE_KEY_STAGING }}' > "$HOME/.config/sops/age/keys.txt"
+
           chmod 600 "$HOME/.config/sops/age/keys.txt"
+
           echo "SOPS_AGE_KEY_FILE=$HOME/.config/sops/age/keys.txt" >> "$GITHUB_ENV"
 
       - name: Test SOPS decrypt
         run: |
           set -euo pipefail
+
           sops -d deployments/v1/staging/lokatra-auth/secrets.yaml >/dev/null
 
       - name: Render env and secret files
         run: |
           set -euo pipefail
+
           rm -rf "$RENDER_DIR"
           mkdir -p "$RENDER_DIR"
 
@@ -93,26 +107,46 @@ jobs:
       - name: Pack rendered files
         run: |
           set -euo pipefail
+
           tar -C "$RENDER_DIR" -czf /tmp/lokatra-auth-rendered.tgz .env secrets
+
           ls -lh /tmp/lokatra-auth-rendered.tgz
 
       - name: Setup SSH
         run: |
           set -euo pipefail
+
           mkdir -p "$HOME/.ssh"
 
-          cat > "$HOME/.ssh/lokatra_vm_key" <<'EOF'
-          ${{ secrets.VM_SSH_KEY }}
-          EOF
+          printf '%s\n' '${{ secrets.VM_SSH_KEY }}' > "$HOME/.ssh/lokatra_vm_key"
 
           chmod 600 "$HOME/.ssh/lokatra_vm_key"
+
           ssh-keyscan -H "${{ secrets.VM_HOST }}" >> "$HOME/.ssh/known_hosts"
+
+          ssh-keygen -y -f "$HOME/.ssh/lokatra_vm_key" > "$HOME/.ssh/lokatra_vm_key.pub"
+
+          echo "SSH public key fingerprint used by GitHub Actions:"
+          ssh-keygen -lf "$HOME/.ssh/lokatra_vm_key.pub"
+
+      - name: Test SSH connection
+        run: |
+          set -euo pipefail
+
+          ssh \
+            -i "$HOME/.ssh/lokatra_vm_key" \
+            -o IdentitiesOnly=yes \
+            -o PreferredAuthentications=publickey \
+            "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}" \
+            "echo SSH_OK && whoami && hostname"
 
       - name: Upload rendered files to VM
         run: |
           set -euo pipefail
+
           scp \
             -i "$HOME/.ssh/lokatra_vm_key" \
+            -o IdentitiesOnly=yes \
             /tmp/lokatra-auth-rendered.tgz \
             "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}:/tmp/lokatra-auth-rendered.tgz"
 
@@ -120,7 +154,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          ssh -i "$HOME/.ssh/lokatra_vm_key" "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}" <<'REMOTE'
+          ssh \
+            -i "$HOME/.ssh/lokatra_vm_key" \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}" <<'REMOTE'
           set -euo pipefail
 
           REMOTE_DIR="/opt/lokatra/auth"
@@ -149,15 +186,22 @@ jobs:
           docker compose pull auth
           docker compose up -d --force-recreate auth
 
-          sleep 8
+          sleep 10
 
           docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
 
           if ! docker ps --format '{{.Names}} {{.Status}}' | grep -q '^lokatra-auth Up'; then
             echo "lokatra-auth is not running. Last logs:"
-            docker logs lokatra-auth --tail=120 || true
+            docker logs lokatra-auth --tail=150 || true
             exit 1
           fi
 
+          echo "Checking mounted runtime files..."
+          docker exec lokatra-auth ls -la /app/.env
+          docker exec lokatra-auth ls -la /run/secrets/lokatra-auth/jwt
+
+          echo "Checking local health endpoint..."
           curl -fsS -I http://localhost:8080/swagger/index.html || true
+
+          echo "Deployment completed."
           REMOTE
